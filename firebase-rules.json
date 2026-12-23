@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "rooms": {
+      "$code": {
+        ".read": true,
+        ".write": "!newData.exists()",
+        "offer": { ".write": "!data.exists()", ".validate": "newData.isString()" },
+        "answer": {
+          ".write": "!data.exists() && root.child('rooms').child($code).child('offer').exists()",
+          ".validate": "newData.isString()"
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
