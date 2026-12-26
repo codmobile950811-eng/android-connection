@@ -1,0 +1,74 @@
+name: Build ThadiNaNaCam APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Get NCNN (Vulkan) prebuilt library - optional
+        continue-on-error: true
+        run: |
+          # newest first: the model is exported with a recent PNNX (needs a recent NCNN runtime; old ones lack new layers)
+          OK=0
+          for TAG in 20260526 20261020 20260113 20250916; do
+            for NAME in "ncnn-$TAG-android-vulkan.zip" "ncnn-android-vulkan.zip"; do
+              rm -f ncnn.zip
+              if curl -fL --retry 3 --retry-delay 5 -o ncnn.zip "https://github.com/Tencent/ncnn/releases/download/$TAG/$NAME" && unzip -tq ncnn.zip >/dev/null 2>&1; then
+                OK=1; echo "NCNN downloaded: $TAG / $NAME"; break 2
+              fi
+            done
+          done
+          [ "$OK" = 1 ] || { echo "NCNN package not available - building without it"; exit 1; }
+          rm -rf ncnn_pkg && unzip -q ncnn.zip -d ncnn_pkg
+          ROOT=$(find "$PWD/ncnn_pkg" -maxdepth 2 -type d -name arm64-v8a | head -1 | xargs dirname)
+          echo "NCNN_ROOT=$ROOT" >> "$GITHUB_ENV"
+          NDK_VER=$(ls "$ANDROID_SDK_ROOT/ndk" 2>/dev/null | sort -V | tail -1)
+          [ -n "$NDK_VER" ] && echo "NDK_VER=$NDK_VER" >> "$GITHUB_ENV"
+          echo "NCNN_ROOT=$ROOT NDK_VER=$NDK_VER"
+
+      - name: Build debug APK (auto-retry on network errors)
+        id: build
+        continue-on-error: true
+        run: |
+          for i in 1 2 3 4 5; do
+            gradle assembleDebug --no-daemon && exit 0
+            echo "Gradle attempt $i failed (network/rate limit?), retrying in 40s..."
+            sleep 40
+          done
+          exit 1
+
+      - name: Fallback build without NCNN
+        if: steps.build.outcome == 'failure'
+        env:
+          NCNN_ROOT: ''
+          NDK_VER: ''
+        run: |
+          for i in 1 2 3; do
+            gradle clean assembleDebug --no-daemon && exit 0
+            sleep 40
+          done
+          exit 1
+
+      - name: Check APK exists
+        run: test -f app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThadiNaNaCam-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
